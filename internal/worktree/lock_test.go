@@ -102,10 +102,98 @@ func TestSetupRetriesAHalfWrittenEntry(t *testing.T) {
 func TestHalfWritten(t *testing.T) {
 	for msg, want := range map[string]bool{
 		"git worktree add -q -b x p origin/main: fatal: failed to read .git/worktrees/issue-120/commondir: Undefined error: 0": true,
-		"git worktree add -q x p: fatal: 'p' already exists": false,
+		"git worktree add -q x p: fatal: 'p' already exists":                                                                   false,
 	} {
 		if got := halfWritten(fmt.Errorf("%s", msg)); got != want {
 			t.Errorf("halfWritten(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
+// fetchRepo is a clone of a bare origin with one commit, and a second clone that can push more.
+func fetchRepo(t *testing.T) (dir, root, other string) {
+	t.Helper()
+	dir = t.TempDir()
+	origin := filepath.Join(dir, "origin.git")
+	root, other = filepath.Join(dir, "repo"), filepath.Join(dir, "other")
+	runGit(t, dir, "init", "-q", "--bare", "-b", "main", origin)
+	runGit(t, dir, "clone", "-q", origin, root)
+	_ = os.WriteFile(filepath.Join(root, "a.txt"), []byte("v1"), 0o644)
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-qm", "one")
+	runGit(t, root, "push", "-q", "origin", "HEAD:main")
+	runGit(t, dir, "clone", "-q", origin, other)
+	return dir, root, other
+}
+
+func TestFetchWaitsForTheLock(t *testing.T) {
+	_, root, _ := fetchRepo(t)
+	spec := Spec{Root: root, Base: "main"}
+	unlock := spec.lock(fetchLockName, "fetch")
+	done := make(chan error, 1)
+	go func() { done <- spec.Fetch("main") }()
+	select {
+	case err := <-done:
+		t.Fatalf("the fetch finished while another held the fetch lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fetch didn't go on once the lock was let go")
+	}
+}
+
+// Fresh checkouts for jobs and catch-ups of the main checkout fetch the same remote-tracking ref at once, as jobs
+// started on the same minute do; none of them fails on another's update of it.
+func TestFreshAndBehindConcurrently(t *testing.T) {
+	dir, root, other := fetchRepo(t)
+	for round := range 3 {
+		_ = os.WriteFile(filepath.Join(other, "a.txt"), []byte(fmt.Sprint("v", round+2)), 0o644)
+		runGit(t, other, "commit", "-qam", fmt.Sprint("round ", round))
+		runGit(t, other, "push", "-q", "origin", "HEAD:main")
+		const n = 6
+		var wg sync.WaitGroup
+		errs := make([]string, n)
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				spec := Spec{Root: root, Base: "main", Path: filepath.Join(dir, "data", fmt.Sprintf("job-%d-%d", round, i))}
+				if i%2 == 0 {
+					if got := Behind(spec); got.Stale != "" {
+						errs[i] = got.Stale
+					}
+					return
+				}
+				if _, err := Fresh(spec); err != nil {
+					errs[i] = err.Error()
+				}
+			}()
+		}
+		wg.Wait()
+		for i, msg := range errs {
+			if msg != "" {
+				t.Errorf("round %d, run %d: %s", round, i, msg)
+			}
+		}
+	}
+}
+
+func TestRefRace(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"git fetch -q origin main: error: fetching ref refs/remotes/origin/main failed: incorrect old value provided":    true,
+		"git fetch -q origin: error: cannot lock ref 'refs/remotes/origin/main': is at 1a2b but expected 3c4d":           true,
+		"git fetch -q origin: fatal: Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists.":             true,
+		"git fetch -q origin main: fatal: couldn't find remote ref main":                                                 false,
+		"git fetch -q origin: fatal: unable to access 'https://example.com/r.git/': Could not resolve host: example.com": false,
+	} {
+		if got := refRace(fmt.Errorf("%s", msg)); got != want {
+			t.Errorf("refRace(%q) = %v, want %v", msg, got, want)
 		}
 	}
 }
