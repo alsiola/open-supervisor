@@ -78,7 +78,7 @@ func (s Spec) logf(format string, args ...any) {
 
 // Setup creates or reuses the worktree and returns its path.
 func Setup(s Spec) (string, error) {
-	if _, err := git(s.Root, "fetch", "-q", s.remote()); err != nil {
+	if err := s.Fetch(); err != nil {
 		s.logf("fetch failed, carrying on: %v", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
@@ -283,7 +283,7 @@ func Fresh(s Spec) (string, error) {
 	if base == "" {
 		base = "main"
 	}
-	if _, err := git(s.Root, "fetch", "-q", s.remote(), base); err != nil {
+	if err := s.Fetch(base); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
@@ -358,7 +358,7 @@ func Behind(s Spec) Sync {
 	}
 	var got Sync
 	base, head := s.head()
-	if _, err := git(s.Root, "fetch", "-q", s.remote(), base); err != nil {
+	if err := s.Fetch(base); err != nil {
 		got.Stale = "couldn't fetch: " + firstLine(err.Error())
 	}
 	if !refExists(s.Root, "refs/remotes/"+head) {

@@ -16,6 +16,15 @@ const lockName = "open-supervisor-worktrees"
 // half-written entry. Agents set up their worktrees from separate processes, so the lock is a file. When it
 // can't be taken (a git directory it can't find or write) the change goes ahead unlocked, as it did before.
 func (s Spec) lockWorktrees() func() {
+	return s.lock(lockName, "worktree")
+}
+
+// fetchLockName is the file, in the project's git directory, that fetches into the main checkout are made under.
+const fetchLockName = "open-supervisor-fetch"
+
+// lock waits for an exclusive lock on the file name in the project's git directory and returns the function
+// that lets it go; what names the lock in a log line. It carries on unlocked when the lock can't be taken.
+func (s Spec) lock(name, what string) func() {
 	dir, err := git(s.Root, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return func() {}
@@ -23,17 +32,50 @@ func (s Spec) lockWorktrees() func() {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(s.Root, dir)
 	}
-	f, err := os.OpenFile(filepath.Join(dir, lockName), os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
-		s.logf("couldn't open the worktree lock, carrying on without it: %v", err)
+		s.logf("couldn't open the %s lock, carrying on without it: %v", what, err)
 		return func() {}
 	}
 	if err := lockFile(f); err != nil {
 		f.Close()
-		s.logf("couldn't take the worktree lock, carrying on without it: %v", err)
+		s.logf("couldn't take the %s lock, carrying on without it: %v", what, err)
 		return func() {}
 	}
 	return func() { f.Close() }
+}
+
+// Fetch fetches from the remote into the main checkout (Root): the refs given, or every branch. Two fetches at
+// once into one repository can both try to move the same remote-tracking ref, and the one that loses fails
+// ("incorrect old value provided", "cannot lock ref"). Jobs, the engine and agents' worktree setups fetch from
+// different goroutines and processes, so each fetch waits for the others under a lock file; one made by
+// something that doesn't take the lock (a person, an editor) can still race it, so it tries again a few times
+// when that is the error.
+func (s Spec) Fetch(refs ...string) error {
+	unlock := s.lock(fetchLockName, "fetch")
+	defer unlock()
+	args := append([]string{"fetch", "-q", s.remote()}, refs...)
+	var err error
+	for try := 0; try < len(fetchRetries)+1; try++ {
+		if try > 0 {
+			s.logf("the fetch lost a race with another fetch; trying again: %v", err)
+			time.Sleep(fetchRetries[try-1])
+		}
+		if _, err = git(s.Root, args...); err == nil || !refRace(err) {
+			return err
+		}
+	}
+	return err
+}
+
+// fetchRetries is how long Fetch waits before each further try.
+var fetchRetries = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// refRace reports whether git failed because something else was updating the same ref at the time.
+func refRace(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "incorrect old value provided") || strings.Contains(msg, "cannot lock ref") ||
+		(strings.Contains(msg, ".lock") && strings.Contains(msg, "File exists"))
 }
 
 // addWorktree runs git worktree add under the lock. A worktree being added by something that doesn't take the
