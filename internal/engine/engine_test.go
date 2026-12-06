@@ -884,7 +884,9 @@ func TestLateRequiredCheckBesideAFailure(t *testing.T) {
 			})
 			host.issues["4"] = &core.Issue{Key: "4", Title: "Four", Open: true}
 			p.reconcile()
-			waitFor(t, "building on the head", func() bool { r := p.Store.Get("4"); return r.State == store.Building && r.HeadSHA == sha })
+			// The turn ending building reads the checks itself, so the failed-checks turn may already have run and
+			// left the issue in review by the time this looks: wait for the head, not the state.
+			waitFor(t, "the head", func() bool { r := p.Store.Get("4"); return r.HeadSHA == sha })
 			p.evaluateChecks(sha)
 			waitFor(t, "failed-checks turn", func() bool { return len(agent.turns()) >= 2 })
 			if body := agent.turns()[1].Body; !strings.Contains(body, "Checks failed on PR #42") || !strings.Contains(body, "haven't reported either: netlify/site/deploy-preview") {
