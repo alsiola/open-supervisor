@@ -90,7 +90,30 @@ func SpareNames(spare []SpareWorktree) string {
 func (p *Project) sweepWorktrees() {
 	_, spare := IssueWorktrees(p.hub.dataDir(), p.StateDir, p.Name, p.Store)
 	RemoveSpare(p.Root, p.git.RemoteName(), spare, p.logf)
+	ClearShelves(p.hub.dataDir(), p.Name, p.Store, p.logf)
 	p.killOrphans()
+}
+
+// ClearShelves removes the scratch folders kept for evicted worktrees (worktree.Shelf) whose issues are finished
+// or no longer held, so nobody will make their worktrees again.
+func ClearShelves(dataDir, project string, st *store.Store, logf func(string, ...any)) {
+	live := map[string]bool{}
+	for _, r := range st.All() {
+		if r.State != store.Finished {
+			live[worktree.Shelf(worktree.Dir(dataDir, project, r.Key))] = true
+		}
+	}
+	shelves, _ := filepath.Glob(filepath.Join(dataDir, "worktrees", project, ".scratch", "issue-*"))
+	for _, shelf := range shelves {
+		if live[shelf] {
+			continue
+		}
+		if err := os.RemoveAll(shelf); err != nil {
+			logf("couldn't clear the kept scratch folder %s: %s", shelf, logx.ErrText(err))
+			continue
+		}
+		logf("cleared the kept scratch folder %s", shelf)
+	}
 }
 
 // RemoveSpare removes the spare worktrees that can go without losing work: those of finished issues, which
@@ -108,7 +131,12 @@ func RemoveSpare(root, remote string, spare []SpareWorktree, logf func(string, .
 				continue
 			}
 		}
-		if err := worktree.Remove(spec); err != nil {
+		// A landed issue isn't over, so its agent may come back to what it kept in .local/.
+		remove := worktree.Remove
+		if w.Landed {
+			remove = worktree.Evict
+		}
+		if err := remove(spec); err != nil {
 			logf("couldn't remove the spare worktree %s: %s", w.Path, logx.ErrText(err))
 			continue
 		}

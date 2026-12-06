@@ -873,7 +873,7 @@ func (p *Project) inflight(except string) string {
 }
 
 // worktreeGone tells a resumed agent its worktree went since its last turn (cleared as spare, or by hand).
-const worktreeGone = "## Your worktree is gone\n\nThe issue's worktree isn't there any more. `agent worktree setup` makes it again from the branch, with everything committed and pushed; anything else that was in it, such as scratch files in `.local/`, is lost."
+const worktreeGone = "## Your worktree is gone\n\nThe issue's worktree isn't there any more. `agent worktree setup` makes it again from the branch, with everything committed and pushed, and puts back `.local/` as it was. Anything else that wasn't committed is lost."
 
 func (p *Project) turnBody(r *store.Record, events []core.Event, handoff bool) (args, body string) {
 	if handoff {

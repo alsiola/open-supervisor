@@ -65,6 +65,7 @@ func TestEvictParked(t *testing.T) {
 	gitIn(t, dir, "init", "-q", "--bare", "-b", "main", origin)
 	gitIn(t, dir, "clone", "-q", origin, root)
 	_ = os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".local/\n"), 0o644)
 	gitIn(t, root, "add", ".")
 	gitIn(t, root, "commit", "-qm", "init")
 	gitIn(t, root, "push", "-q", "origin", "main")
@@ -89,6 +90,7 @@ func TestEvictParked(t *testing.T) {
 	gitIn(t, parked[0].Path, "add", ".")
 	gitIn(t, parked[0].Path, "commit", "-qm", "not pushed")
 	_ = os.WriteFile(filepath.Join(parked[1].Path, worktree.Scratch, "cache"), make([]byte, 2000), 0o644)
+	_ = os.WriteFile(filepath.Join(parked[3].Path, worktree.Scratch, "notes"), []byte("kept"), 0o644)
 	still := func(key string) bool { return key != "3" }
 	full := func() bool {
 		_, err := os.Stat(parked[3].Path)
@@ -106,6 +108,9 @@ func TestEvictParked(t *testing.T) {
 	}
 	if err := exec.Command("git", "-C", root, "show-ref", "--verify", "-q", "refs/heads/agent/issue-4").Run(); err != nil {
 		t.Error("the evicted worktree's branch went with it")
+	}
+	if data, err := os.ReadFile(filepath.Join(worktree.Shelf(parked[3].Path), "notes")); err != nil || string(data) != "kept" {
+		t.Errorf("the evicted worktree's scratch file wasn't kept: %q %v", data, err)
 	}
 	// What's left that may go is 5 alone (1 isn't pushed, 2 has its cache, 3 is busy, 4 has gone).
 	size := worktree.Size(parked[4].Path)
