@@ -43,7 +43,7 @@ func startTask(t *testing.T, stateDir, dir, name string, command ...string) (str
 	if err := SaveTask(file, task); err != nil {
 		t.Fatal(err)
 	}
-	if task, err = StartTask(self, file, task); err != nil {
+	if task, err = StartTask(self, file, task, nil); err != nil {
 		t.Fatal(err)
 	}
 	return file, task
@@ -195,13 +195,17 @@ func queueTask(t *testing.T, stateDir, dir, name string, queuedAgo time.Duration
 }
 
 func TestQueuedTaskStartsOnceTheHostHasRoom(t *testing.T) {
+	// The supervisor starts it, so it must hand the command the agent's variables, not inherit its own (which
+	// these tests may run inside an agent's session with).
+	t.Setenv("OPEN_SUPERVISOR_ISSUE", "")
+	t.Setenv("OPEN_SUPERVISOR_REMOTE", "")
 	why := "load 3.0 per CPU, over 1.5"
 	set := busyHost(t, why)
 	_, p := setup(t, func(spec adapter.TurnSpec, _ *fakeTurn) core.Outcome { return review("done") })
 	p.Store.Create("7", "Backfill", "https://fake/issues/7", "s-1")
 	p.Store.Update("7", func(r *store.Record) { r.State = store.Review })
 	dir := t.TempDir()
-	file := queueTask(t, p.StateDir, dir, "fill", time.Minute, "sh", "-c", "echo filled")
+	file := queueTask(t, p.StateDir, dir, "fill", time.Minute, "sh", "-c", `echo "filled for $OPEN_SUPERVISOR_ISSUE, push to $OPEN_SUPERVISOR_REMOTE"`)
 	if !p.tasksRunning("7") || len(TasksWithin(p.StateDir, dir)) != 1 {
 		t.Fatal("a queued task doesn't count as live")
 	}
@@ -228,6 +232,9 @@ func TestQueuedTaskStartsOnceTheHostHasRoom(t *testing.T) {
 	got := ended(t, file)
 	if got.Outcome != "ok" || got.PID == 0 {
 		t.Fatalf("got %+v", got)
+	}
+	if log, _ := os.ReadFile(got.Log); !strings.Contains(string(log), "filled for 7, push to "+p.git.RemoteName()) || p.git.RemoteName() == "" {
+		t.Fatalf("the task didn't get the agent's variables: %q", log)
 	}
 	p.checkTasks()
 	host.mu.Lock()
