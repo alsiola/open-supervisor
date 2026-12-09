@@ -388,3 +388,52 @@ func TestSetupLeavesABrokenCheckout(t *testing.T) {
 		t.Fatal("Setup cleared a folder that may hold uncommitted work")
 	}
 }
+
+func TestEvictKeepsScratchForSetup(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "repo")
+	_ = os.MkdirAll(root, 0o755)
+	runGit(t, root, "init", "-q", "-b", "main")
+	_ = os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".local/\n"), 0o644)
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-qm", "init")
+	spec := Spec{Root: root, Path: Dir(filepath.Join(dir, "data"), "demo", "7"), Branch: "agent/issue-7", Base: "main"}
+	path, err := Setup(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(path, Scratch, "w", "deck.py")
+	_ = os.MkdirAll(filepath.Dir(script), 0o755)
+	_ = os.WriteFile(script, []byte("print(1)"), 0o644)
+	if err := Evict(spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("the evicted worktree is still there")
+	}
+	if _, err := Setup(spec); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(script); err != nil || string(data) != "print(1)" {
+		t.Fatalf("the scratch file didn't come back with the worktree: %q %v", data, err)
+	}
+	if _, err := os.Stat(Shelf(path)); !os.IsNotExist(err) {
+		t.Fatal("the shelf is still there once its scratch folder is back")
+	}
+	// Remove is for an issue that's over: the scratch folder goes, and Setup doesn't bring it back.
+	if err := Evict(spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(Shelf(path)); !os.IsNotExist(err) {
+		t.Fatal("Remove left the kept scratch folder behind")
+	}
+	if _, err := Setup(spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(script); !os.IsNotExist(err) {
+		t.Fatal("a removed worktree's scratch file came back")
+	}
+}

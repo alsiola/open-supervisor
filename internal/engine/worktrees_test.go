@@ -80,3 +80,21 @@ func TestRemoveSpareKeepsUnpushedWorkOfALandedIssue(t *testing.T) {
 		t.Fatal("the landed worktree with an unpushed commit was removed")
 	}
 }
+
+func TestClearShelves(t *testing.T) {
+	data := t.TempDir()
+	st := store.New(t.TempDir(), nil)
+	st.Create("1", "live", "", "s1")
+	st.Create("2", "finished", "", "s2")
+	st.Update("2", func(r *store.Record) { r.State = store.Finished })
+	for _, key := range []string{"1", "2", "3"} {
+		_ = os.MkdirAll(worktree.Shelf(worktree.Dir(data, "web", key)), 0o755)
+	}
+	ClearShelves(data, "web", st, t.Logf)
+	for key, want := range map[string]bool{"1": true, "2": false, "3": false} {
+		_, err := os.Stat(worktree.Shelf(worktree.Dir(data, "web", key)))
+		if (err == nil) != want {
+			t.Errorf("shelf of %s kept = %v, want %v", key, err == nil, want)
+		}
+	}
+}

@@ -89,7 +89,7 @@ func EvictParked(root, remote string, parked []ParkedWorktree, still func(key st
 		if !evictable(spec) {
 			continue
 		}
-		if err := worktree.Remove(spec); err != nil {
+		if err := worktree.Evict(spec); err != nil {
 			logf("couldn't remove the parked worktree %s: %s", w.Path, logx.ErrText(err))
 			continue
 		}

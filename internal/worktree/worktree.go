@@ -123,6 +123,7 @@ func Setup(s Spec) (string, error) {
 			_, _ = git(s.Path, "branch", "-q", "--set-upstream-to", tracking)
 		}
 	}
+	s.restoreScratch()
 	s.scratch()
 	// Copied on every run, not only when missing, so a reused worktree picks up keys added since.
 	s.copyFiles()
@@ -190,6 +191,30 @@ func (s Spec) scratch() {
 	if err := os.MkdirAll(filepath.Join(s.Path, Scratch), 0o755); err != nil {
 		s.logf("couldn't make %s: %v", Scratch, err)
 	}
+}
+
+// Shelf is where Evict keeps a worktree's scratch folder while the worktree is gone, beside the issue worktrees
+// but outside their issue-* names: worktrees/<project>/.scratch/issue-12.
+func Shelf(path string) string {
+	return filepath.Join(filepath.Dir(path), ".scratch", filepath.Base(path))
+}
+
+// restoreScratch puts back the scratch folder Evict shelved, when the worktree has none of its own yet.
+func (s Spec) restoreScratch() {
+	shelf := Shelf(s.Path)
+	if _, err := os.Stat(shelf); err != nil {
+		return
+	}
+	dst := filepath.Join(s.Path, Scratch)
+	if _, err := os.Lstat(dst); err == nil {
+		s.logf("%s already has a %s; left the one kept from before it was removed at %s", s.Path, Scratch, shelf)
+		return
+	}
+	if err := os.Rename(shelf, dst); err != nil {
+		s.logf("couldn't put back %s from %s: %v", Scratch, shelf, err)
+		return
+	}
+	s.logf("put back the %s kept from before the worktree was removed", Scratch)
 }
 
 // MaxReserve is the most free space Setup keeps on a disk, so a large one isn't held at its threshold's share.
@@ -429,8 +454,42 @@ func gitDir(path string) string {
 	return path
 }
 
-// Remove stops anything running from the worktree and removes it. The branch stays.
+// Remove stops anything running from the worktree and removes it, with any scratch folder Evict kept for it. The
+// branch stays.
 func Remove(s Spec) error {
+	if err := os.RemoveAll(Shelf(s.Path)); err != nil {
+		s.logf("couldn't clear the kept %s at %s: %v", Scratch, Shelf(s.Path), err)
+	}
+	return remove(s)
+}
+
+// Evict removes the worktree of an issue that isn't over, to free space, but keeps its scratch folder (Shelf),
+// which git can't make again: what an agent kept there (a generator script, notes) would otherwise be lost.
+// Setup puts it back when the worktree is made again. The branch stays.
+func Evict(s Spec) error {
+	if _, err := os.Stat(s.Path); err != nil {
+		s.logf("no worktree at %s", s.Path)
+		return nil
+	}
+	killWithin(s.Path)
+	src := filepath.Join(s.Path, Scratch)
+	if entries, err := os.ReadDir(src); err == nil && len(entries) > 0 {
+		shelf := Shelf(s.Path)
+		if _, err := os.Lstat(shelf); err == nil {
+			return fmt.Errorf("%s is already kept from an earlier removal at %s; leaving the worktree", Scratch, shelf)
+		}
+		if err := os.MkdirAll(filepath.Dir(shelf), 0o755); err != nil {
+			return fmt.Errorf("keeping %s: %w", Scratch, err)
+		}
+		if err := os.Rename(src, shelf); err != nil {
+			return fmt.Errorf("keeping %s: %w", Scratch, err)
+		}
+		s.logf("kept %s at %s", Scratch, shelf)
+	}
+	return remove(s)
+}
+
+func remove(s Spec) error {
 	if _, err := os.Stat(s.Path); err != nil {
 		s.logf("no worktree at %s", s.Path)
 		return nil
