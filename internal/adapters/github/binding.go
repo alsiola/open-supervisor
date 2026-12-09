@@ -638,6 +638,47 @@ func (r *Repo) Checks(ctx context.Context, sha string) (core.Checks, error) {
 	return r.evaluate(runs.CheckRuns, status.Statuses), nil
 }
 
+// RerunFailed runs again the failed jobs of each GitHub Actions workflow run on the commit that finished badly (a
+// cancelled or never-started run in full), as the repo's own login (the gh login, the token or the app, not the
+// bot), which needs to be able to write actions. Other checks (a deploy's status, another app's check run) can't
+// be started from here.
+func (r *Repo) RerunFailed(ctx context.Context, sha string) ([]string, error) {
+	var list struct {
+		Runs []struct {
+			ID         int64  `json:"id"`
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
+		} `json:"workflow_runs"`
+	}
+	if _, err := r.c.call(ctx, false, r.repo, http.MethodGet, r.path("/actions/runs?head_sha=%s&per_page=100", url.QueryEscape(sha)), nil, &list); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, run := range list.Runs {
+		if run.Status != "completed" {
+			continue
+		}
+		var path string
+		switch run.Conclusion {
+		case "failure", "timed_out":
+			path = r.path("/actions/runs/%d/rerun-failed-jobs", run.ID)
+		case "cancelled", "startup_failure":
+			path = r.path("/actions/runs/%d/rerun", run.ID)
+		default:
+			continue
+		}
+		if _, err := r.c.callAs(ctx, r.c.read, r.repo, http.MethodPost, path, nil, nil); err != nil {
+			if adapter.IsStatus(err, http.StatusForbidden) || adapter.IsStatus(err, http.StatusNotFound) {
+				return out, fmt.Errorf("couldn't rerun %q: the repo connection's login can't write actions on %s (give the app or token that permission): %w", run.Name, r.repo, err)
+			}
+			return out, fmt.Errorf("couldn't rerun %q: %w", run.Name, err)
+		}
+		out = append(out, run.Name)
+	}
+	return out, nil
+}
+
 type checkRun struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`

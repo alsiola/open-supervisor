@@ -871,7 +871,7 @@ func prCmd(f *flags) *cobra.Command {
 }
 
 func checksCmd(f *flags) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "checks [pr]",
 		Short: "Show every check on a PR's head (default the issue's open PR), with links",
 		Args:  cobra.MaximumNArgs(1),
@@ -932,6 +932,59 @@ func checksCmd(f *flags) *cobra.Command {
 			if c.Preview != "" {
 				fmt.Fprintf(out, "preview: %s\n", c.Preview)
 			}
+			return nil
+		},
+	}
+	cmd.AddCommand(rerunCmd(f))
+	return cmd
+}
+
+func rerunCmd(f *flags) *cobra.Command {
+	return &cobra.Command{
+		Use:   "rerun [pr]",
+		Short: "Run a PR's failed checks again (default the issue's open PR), e.g. to clear a flaky test",
+		Long: "Run the failed checks on a PR's head again (default the issue's open PR), through the supervisor's own login. " +
+			"The supervisor tells you how they went once they have finished, as it does after a push: end the turn building.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			s, err := open(f, len(args) == 0)
+			if err != nil {
+				return err
+			}
+			rr, ok := s.b.Repo.(adapter.CheckRerunner)
+			if !ok {
+				return fmt.Errorf("%s can't run checks again from here: push a new commit to start them", s.b.Repo.Describe())
+			}
+			ctx, cancel := timeout()
+			defer cancel()
+			pr, err := s.pickPR(ctx, args)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if s.dryRun {
+				fmt.Fprintf(out, "dry run: would rerun the failed checks on PR #%d at %s\n", pr.ID, pr.HeadSHA)
+				return nil
+			}
+			started, err := rr.RerunFailed(ctx, pr.HeadSHA)
+			for _, name := range started {
+				fmt.Fprintf(out, "rerunning %s\n", name)
+			}
+			if err != nil {
+				return err
+			}
+			if len(started) == 0 {
+				c, err := s.b.Repo.Checks(ctx, pr.HeadSHA)
+				if err != nil {
+					return err
+				}
+				if len(c.Failed) == 0 {
+					fmt.Fprintf(out, "PR #%d at %s: nothing has failed to run again\n", pr.ID, pr.HeadSHA)
+					return nil
+				}
+				return fmt.Errorf("PR #%d at %s: %s can't be run again from here (only GitHub Actions runs can): push a new commit to start them", pr.ID, pr.HeadSHA, strings.Join(c.Failed, ", "))
+			}
+			fmt.Fprintf(out, "PR #%d at %s: the supervisor resumes you when they have finished, so end the turn building\n", pr.ID, pr.HeadSHA)
 			return nil
 		},
 	}
