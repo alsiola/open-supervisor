@@ -206,8 +206,10 @@ func TaskNames(ts []Task) string {
 }
 
 // StartTask starts the wrapper for a task record already saved at file: self is the open-supervisor binary.
-// The wrapper runs in its own session, so it outlives the agent's shell, its turn and the supervisor.
-func StartTask(self, file string, t Task) (Task, error) {
+// The wrapper runs in its own session, so it outlives the agent's shell, its turn and the supervisor. The
+// command gets env, or this process's environment when env is nil (`agent task start` in the agent's shell,
+// which already has the agent's variables).
+func StartTask(self, file string, t Task, env []string) (Task, error) {
 	log, err := os.OpenFile(t.Log, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return t, err
@@ -215,6 +217,7 @@ func StartTask(self, file string, t Task) (Task, error) {
 	defer log.Close()
 	cmd := exec.Command(self, "agent", "task", "exec", file)
 	cmd.Dir = t.Dir
+	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = log, log
 	proc.Detach(cmd)
 	// At a lower priority, which the command inherits: a long task shouldn't slow the machine for everyone else.
@@ -440,7 +443,9 @@ func (p *Project) startQueued(file string, t Task, busy string) (Task, bool) {
 	if err == nil {
 		t.StartedAt, t.Outcome, t.Busy = now, "running", ""
 		if err = SaveTask(file, t); err == nil {
-			t, err = StartTask(self, file, t)
+			// The supervisor's own environment lacks what the agent's turn has ($OPEN_SUPERVISOR_REMOTE, the
+			// issue, its branch), which the command may use: give it the same as the issue's sessions get.
+			t, err = StartTask(self, file, t, p.hub.sessionEnv(p, t.Issue))
 		}
 	}
 	if err != nil {

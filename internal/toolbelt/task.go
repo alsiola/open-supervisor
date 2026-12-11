@@ -112,7 +112,7 @@ func taskCmd(f *flags) *cobra.Command {
 			if err := engine.SaveTask(file, t); err != nil {
 				return err
 			}
-			if t, err = engine.StartTask(self, file, t); err != nil {
+			if t, err = engine.StartTask(self, file, t, nil); err != nil {
 				_ = os.Remove(file)
 				return fmt.Errorf("couldn't start the task: %w", err)
 			}
