@@ -1321,11 +1321,12 @@ func (p *Project) evaluateChecks(sha string) {
 	// A head already reported is judged again only while required checks hadn't reported on it: a deploy
 	// queued behind an earlier build reports late, and the agent told it was missing hears when it lands.
 	late := store.SameSHA(r.ChecksReported, sha)
-	if late && len(r.ChecksMissing) == 0 {
-		return
-	}
 	ctx, cancel := ctxTimeout(time.Minute)
 	defer cancel()
+	if late && len(r.ChecksMissing) == 0 {
+		p.rerunning(ctx, r, sha)
+		return
+	}
 	result, err := p.Repo.Checks(ctx, sha)
 	if err != nil {
 		p.callFailed(err, "%s: couldn't read the checks on %s", p.ref(r.Key), sha[:min(7, len(sha))])
@@ -1398,6 +1399,28 @@ func (p *Project) evaluateChecks(sha string) {
 		}
 	})
 	p.enqueue(r.Key, core.Event{Type: core.EvChecks, PR: pr, SHA: sha, Passed: len(result.Failed) == 0 && len(missing) == 0 && !conflicts, Failed: result.Failed, Missing: missing, Preview: result.Preview, None: none, Conflicts: conflicts, Base: view.Base, At: time.Now().UTC()})
+}
+
+// rerunning watches a head whose checks were already reported again once they are under way afresh, so an agent
+// that ran them again (agent checks rerun) and ended its turn building hears how they went. Only a building issue
+// is looked at: one that has moved on isn't waiting on its checks.
+func (p *Project) rerunning(ctx context.Context, r *store.Record, sha string) {
+	if r.State != store.Building {
+		return
+	}
+	result, err := p.Repo.Checks(ctx, sha)
+	if err != nil {
+		p.callFailed(err, "%s: couldn't read the checks on %s", p.ref(r.Key), sha[:min(7, len(sha))])
+		return
+	}
+	if !result.Any || result.Complete {
+		return
+	}
+	p.Store.Update(r.Key, func(x *store.Record) {
+		if store.SameSHA(x.ChecksReported, sha) {
+			x.ChecksReported = ""
+		}
+	})
 }
 
 // requiredChecks are the checks the PR's base branch requires, when the code host has such a thing.

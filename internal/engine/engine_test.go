@@ -954,6 +954,56 @@ func TestFailedChecksReachAnIssueInReview(t *testing.T) {
 	}
 }
 
+// An agent told its checks failed runs them again (agent checks rerun) and ends its turn building on the same
+// head: it hears how the rerun went once it has finished, and isn't woken again for the failure it already knows.
+func TestRerunChecksReachTheAgent(t *testing.T) {
+	const sha = "d00d1234567890ab"
+	failed := core.Checks{Complete: true, Any: true, Failed: []string{"test"}, Runs: []core.CheckRun{{Name: "test", State: "failure"}}}
+	n := 0
+	_, p := setup(t, func(spec adapter.TurnSpec, _ *fakeTurn) core.Outcome {
+		n++
+		host.mu.Lock()
+		defer host.mu.Unlock()
+		switch n {
+		case 1:
+			host.prs[42] = core.PR{ID: 42, State: core.PROpen, Branch: "agent/issue-4", Base: "main", HeadSHA: sha}
+			host.checks[sha] = failed
+		case 2:
+			host.checks[sha] = core.Checks{Any: true, Runs: []core.CheckRun{{Name: "test", State: "pending"}}}
+		default:
+			return review("reported")
+		}
+		return core.Outcome{OK: true, Status: &core.Status{State: core.Building, Summary: "pushed", PRs: []int{42}}}
+	})
+	host.issues["4"] = &core.Issue{Key: "4", Title: "Four", Open: true}
+	p.reconcile()
+	waitFor(t, "failed-checks turn", func() bool { return len(agent.turns()) >= 2 })
+	waitFor(t, "building after the rerun", func() bool {
+		r := p.Store.Get("4")
+		return r.State == store.Building && r.Turns >= 2 && r.LastTurn != nil && r.LastTurn.EndedAt != nil && r.ChecksReported == ""
+	})
+	host.mu.Lock()
+	host.checks[sha] = core.Checks{Complete: true, Any: true, Runs: []core.CheckRun{{Name: "test", State: "success"}}}
+	host.mu.Unlock()
+	p.evaluateChecks(sha)
+	waitFor(t, "rerun turn", func() bool { return len(agent.turns()) >= 3 })
+	if body := agent.turns()[2].Body; !strings.Contains(body, "Checks passed on PR #42") {
+		t.Fatalf("rerun turn:\n%s", body)
+	}
+	waitFor(t, "review", func() bool { return state(p, "4") == store.Review })
+
+	// Building on a head already reported, with nothing run again, wakes no one.
+	p.Store.Update("4", func(x *store.Record) { x.State = store.Building })
+	host.mu.Lock()
+	host.checks[sha] = failed
+	host.mu.Unlock()
+	p.evaluateChecks(sha)
+	time.Sleep(100 * time.Millisecond)
+	if got := len(agent.turns()); got != 3 {
+		t.Fatalf("%d turns: a finished head already reported shouldn't be reported again", got)
+	}
+}
+
 func TestConcurrencyCap(t *testing.T) {
 	release := make(chan struct{})
 	s, p := setup(t, func(spec adapter.TurnSpec, _ *fakeTurn) core.Outcome {

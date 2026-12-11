@@ -129,6 +129,45 @@ func TestChecksEvaluation(t *testing.T) {
 	}
 }
 
+func TestRerunFailed(t *testing.T) {
+	var posted []string
+	forbid := false
+	_, rp := bound(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/octo/widgets/actions/runs":
+			if r.URL.Query().Get("head_sha") != "abc" {
+				t.Errorf("head_sha = %q", r.URL.Query().Get("head_sha"))
+			}
+			fmt.Fprint(w, `{"workflow_runs":[
+				{"id":1,"name":"ci","status":"completed","conclusion":"failure"},
+				{"id":2,"name":"lint","status":"completed","conclusion":"success"},
+				{"id":3,"name":"deploy","status":"completed","conclusion":"cancelled"},
+				{"id":4,"name":"e2e","status":"in_progress","conclusion":null}]}`)
+		case r.Method == http.MethodPost:
+			if forbid {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"message":"Resource not accessible by integration"}`)
+				return
+			}
+			posted = append(posted, r.URL.Path)
+			w.WriteHeader(http.StatusCreated)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	got, err := rp.RerunFailed(context.Background(), "abc")
+	if err != nil || strings.Join(got, ",") != "ci,deploy" {
+		t.Fatalf("rerun: %v %v", got, err)
+	}
+	if want := "/repos/octo/widgets/actions/runs/1/rerun-failed-jobs,/repos/octo/widgets/actions/runs/3/rerun"; strings.Join(posted, ",") != want {
+		t.Fatalf("posted %v, want %s", posted, want)
+	}
+	forbid = true
+	if _, err := rp.RerunFailed(context.Background(), "abc"); err == nil || !strings.Contains(err.Error(), "write actions") {
+		t.Fatalf("forbidden: %v", err)
+	}
+}
+
 func TestRequiredChecks(t *testing.T) {
 	_, rp := bound(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {

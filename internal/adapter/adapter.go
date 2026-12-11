@@ -153,6 +153,14 @@ type RequiredChecker interface {
 	RequiredChecks(ctx context.Context, branch string) ([]string, error)
 }
 
+// CheckRerunner is a repo that can run a commit's failed checks again, as its own login, so an agent can clear
+// a flaky failure without a token of its own that may start CI.
+type CheckRerunner interface {
+	// RerunFailed starts the commit's failed checks again and returns the names of those it started. Failed checks
+	// it can't start again (a third-party status, say) are left as they are.
+	RerunFailed(ctx context.Context, sha string) ([]string, error)
+}
+
 // PRRequest is a PR to open.
 type PRRequest struct {
 	Title, Body, Head, Base string
