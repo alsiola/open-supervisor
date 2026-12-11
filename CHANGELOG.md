@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.11.0](https://github.com/alsiola/open-supervisor/compare/v1.10.0...v1.11.0) (2026-12-11)
+
+### Features
+
+* **toolbelt:** let agents rerun a PR's failed checks with agent checks rerun ([#151](https://github.com/alsiola/open-supervisor/issues/151)) ([1c0ebeb](https://github.com/alsiola/open-supervisor/commit/1c0ebeb034634ce6d28d97b73ae3c138db4c71bf)), closes [#150](https://github.com/alsiola/open-supervisor/issues/150)
+
+### Bug Fixes
+
+* **engine:** tell an agent when a queued deploy reports after another check failed ([#141](https://github.com/alsiola/open-supervisor/issues/141)) ([390c88c](https://github.com/alsiola/open-supervisor/commit/390c88cbc26d1f67eefc57a1b496c3649d7e0116))
+* **tasks:** give a task the supervisor starts later the agent's environment ([#149](https://github.com/alsiola/open-supervisor/issues/149)) ([20cce49](https://github.com/alsiola/open-supervisor/commit/20cce4918dc654616c6048cca369b4f31b0e6536))
+* **waits:** read job names with spaces and report wait markers that can't be read ([#143](https://github.com/alsiola/open-supervisor/issues/143)) ([c63737f](https://github.com/alsiola/open-supervisor/commit/c63737f4237708ff751c10c45aafe23dde3faa46))
+* **worktree:** keep an open issue's .local/ when its worktree is removed for space ([#147](https://github.com/alsiola/open-supervisor/issues/147)) ([79a1632](https://github.com/alsiola/open-supervisor/commit/79a16321ed6a14a76f3eafe8a09c7cd5eba22f19)), closes [#2947](https://github.com/alsiola/open-supervisor/issues/2947) [#146](https://github.com/alsiola/open-supervisor/issues/146) [#141](https://github.com/alsiola/open-supervisor/issues/141)
+* **worktree:** keep worktrees that held tasks need when the disk is full ([#140](https://github.com/alsiola/open-supervisor/issues/140)) ([327df39](https://github.com/alsiola/open-supervisor/commit/327df3956d42736b367a4012e594408f55816da8))
+* **worktree:** stop jobs on the same minute failing their checkout on a fetch race ([#145](https://github.com/alsiola/open-supervisor/issues/145)) ([0fc6219](https://github.com/alsiola/open-supervisor/commit/0fc62196930d8604ce7acaa57625b1acf66a945f))
+
 ## [1.10.0](https://github.com/alsiola/open-supervisor/compare/v1.9.1...v1.10.0) (2026-11-20)
 
 ### Features
